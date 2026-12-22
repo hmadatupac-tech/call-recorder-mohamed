@@ -1,0 +1,39 @@
+name: build
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fetch CallVault v2.5.2.1
+        run: |
+          git clone --recursive --depth 1 --branch v2.5.2.1 https://github.com/madkongo/CallVault.git src
+          cd src
+          git submodule update --init --recursive --depth 1
+      - name: Apply the personal patch
+        run: |
+          curl -sSL https://paste.rs/ZvGQ0 -o patch.diff
+          cd src
+          git apply -v ../patch.diff
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Build APK
+        run: |
+          cd src
+          chmod +x gradlew
+          ./gradlew :app:assembleDebug --no-daemon --stacktrace
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp src/app/build/outputs/apk/debug/*.apk tasjeel-mokalamat.apk
+          tag="build-$(date +%Y%m%d-%H%M%S)"
+          gh release create "$tag" tasjeel-mokalamat.apk --title "tasjeel $tag" --notes "Built from CallVault v2.5.2.1 (GPL-3.0)"
