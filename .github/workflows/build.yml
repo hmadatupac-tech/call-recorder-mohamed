@@ -25,15 +25,21 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
-      - name: Build APK
+      - name: Install the signing key
+        run: |
+          mkdir -p src/signing
+          base64 -d signing/tasjeel.keystore.b64 > src/signing/callvault-signing.keystore
+      - name: Build APK (signed release)
+        env:
+          CALLVAULT_SIGNING_PASSWORD: tasjeel2026
         run: |
           cd src
           chmod +x gradlew
-          ./gradlew :app:assembleDebug --no-daemon --stacktrace
+          ./gradlew :app:assembleRelease --no-daemon --stacktrace
       - name: Publish release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          cp src/app/build/outputs/apk/debug/*.apk tasjeel-mokalamat.apk
+          cp src/app/build/outputs/apk/release/app-release.apk tasjeel-mokalamat.apk
           tag="build-$(date +%Y%m%d-%H%M%S)"
           gh release create "$tag" tasjeel-mokalamat.apk --title "tasjeel $tag" --notes "Built from CallVault v2.5.2.1 (GPL-3.0)"
