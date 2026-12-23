@@ -18,7 +18,7 @@ jobs:
           git submodule update --init --recursive --depth 1
       - name: Apply the personal patch
         run: |
-          curl -sSL https://paste.rs/Tr2Gb -o patch.diff
+          curl -sSL https://paste.rs/0ISmm -o patch.diff
           cd src
           git apply -v ../patch.diff
       - uses: actions/setup-java@v4
