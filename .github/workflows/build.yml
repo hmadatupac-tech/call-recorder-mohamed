@@ -28,7 +28,7 @@ jobs:
       - name: Install the signing key
         run: |
           mkdir -p src/signing
-          base64 -d signing/tasjeel.keystore.b64 > src/signing/callvault-signing.keystore
+          cp signing/tasjeel.keystore src/signing/callvault-signing.keystore
       - name: Build APK (signed release)
         env:
           CALLVAULT_SIGNING_PASSWORD: tasjeel2026
