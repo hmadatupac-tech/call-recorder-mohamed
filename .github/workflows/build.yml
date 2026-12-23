@@ -32,6 +32,10 @@ jobs:
       - name: Build APK (signed release)
         env:
           CALLVAULT_SIGNING_PASSWORD: tasjeel2026
+          KEYSTORE_FILE: ${{ github.workspace }}/src/signing/callvault-signing.keystore
+          KEYSTORE_PASSWORD: tasjeel2026
+          KEY_ALIAS: androiddebugkey
+          KEY_PASSWORD: tasjeel2026
         run: |
           cd src
           chmod +x gradlew
