@@ -533,17 +533,6 @@ index 9a694d8..60db30a 100644
          // Optional "support development" link. Opens the Support dialog (Ko-fi and PayPal); both open in the browser.
          NavigationRow(
              icon = Icons.Filled.Favorite,
-diff --git a/app/src/main/res/values-ar/strings.xml b/app/src/main/res/values-ar/strings.xml
-index 1aef602..045a1e3 100644
---- a/app/src/main/res/values-ar/strings.xml
-+++ b/app/src/main/res/values-ar/strings.xml
-@@ -1411,4 +1411,6 @@
-     <string name="aftercall_moved_to_trash">نُقل إلى سلة المحذوفات</string>
-     <string name="aftercall_moved_to_trash_text">التسجيل في سلة المحذوفات. اضغط «تراجع» لاسترجاعه.</string>
-     <string name="trash_undo_failed">تعذر استرجاعه. ما زال في سلة المحذوفات.</string>
-+    <string name="personal_paused_title">مكالمات يمكن تكون فاتت</string>
-+    <string name="personal_paused_text">الموبايل وقّف التطبيق %1$d دقيقة، وأي مكالمة في الفترة دي ماتسجلتش. اضغط عشان تمنع ده يحصل تاني.</string>
- </resources>
 diff --git a/app/src/main/res/values-ar/strings_554.xml b/app/src/main/res/values-ar/strings_554.xml
 index 030e757..8c7540b 100644
 --- a/app/src/main/res/values-ar/strings_554.xml
@@ -558,7 +547,7 @@ index 030e757..8c7540b 100644
      <string name="recording_error_start_failed_no_wifi">لا تُسجَّل هذه المكالمة. المسجّل متوقف ولا يمكنه البدء من جديد إلا عبر Wi-Fi.</string>
      <string name="recording_error_start_failed_allow_wifi">لا تُسجَّل هذه المكالمة. لم يسمح Android بالتصحيح اللاسلكي على شبكة Wi-Fi هذه. اضغط على «السماح بشبكة Wi-Fi هذه» في إشعار CallVault.</string>
 diff --git a/app/src/main/res/values/strings.xml b/app/src/main/res/values/strings.xml
-index f253005..fc8a1a8 100644
+index f253005..b1712e5 100644
 --- a/app/src/main/res/values/strings.xml
 +++ b/app/src/main/res/values/strings.xml
 @@ -11,7 +11,7 @@
@@ -583,12 +572,13 @@ index f253005..fc8a1a8 100644
      <string name="settings_fork_attribution_supporting" translatable="false">github.com/kitsumed/ShizuCallRecorder</string>
      <string name="settings_support_label">Support development</string>
      <string name="settings_support_value">Buy me a coffee</string>
-@@ -1454,4 +1460,6 @@
+@@ -1454,4 +1460,7 @@
      <string name="aftercall_moved_to_trash">Moved to trash</string>
      <string name="aftercall_moved_to_trash_text">The recording is in the trash. Tap Undo to bring it back.</string>
      <string name="trash_undo_failed">Couldn\'t bring it back. It is still in the trash.</string>
-+    <string name="personal_paused_title">Calls may have been missed</string>
-+    <string name="personal_paused_text">The phone paused CallVault for %1$d min, so a call in that time was not recorded. Tap to stop the phone doing it again.</string>
++    <!-- Personal build: Arabic in the base, so the one person this copy is for sees it whatever the phone's locale list does. -->
++    <string name="personal_paused_title" translatable="false">مكالمات يمكن تكون فاتت</string>
++    <string name="personal_paused_text" translatable="false">الموبايل وقّف التطبيق %1$d دقيقة، وأي مكالمة في الفترة دي ماتسجلتش. اضغط عشان تمنع ده يحصل تاني.</string>
  </resources>
 diff --git a/app/src/main/res/values/strings_554.xml b/app/src/main/res/values/strings_554.xml
 index e53cf72..3c20ff4 100644
