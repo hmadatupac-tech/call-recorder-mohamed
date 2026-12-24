@@ -76,10 +76,10 @@ index 6bc4c18..5dbdfa1 100644
      fun getMicHealProblem(): String? = getString(Key.MIC_HEAL_PROBLEM)
 diff --git a/app/src/main/java/com/baba/callvault/integrations/adb/OfflineAutoSetup.kt b/app/src/main/java/com/baba/callvault/integrations/adb/OfflineAutoSetup.kt
 new file mode 100644
-index 0000000..edc0c1b
+index 0000000..fff79ec
 --- /dev/null
 +++ b/app/src/main/java/com/baba/callvault/integrations/adb/OfflineAutoSetup.kt
-@@ -0,0 +1,102 @@
+@@ -0,0 +1,104 @@
 +/*
 + * CallVault: FOSS call recording, self-contained over embedded ADB
 + *  Copyright (C) 2026-present The CallVault Authors
@@ -153,6 +153,8 @@ index 0000000..edc0c1b
 +
 +    private fun look(context: Context) {
 +        if (!AppPreferences(context).isOfflineRecordingEnabled()) return
++        // Nothing to arm before the one-time pairing: a first launch must not touch a debugging switch.
++        if (!AppPreferences(context).isAdbPaired()) return
 +        if (runCatching { AdbShell.isLoopbackArmed(context) }.getOrDefault(true)) return
 +        // Arming goes through Wireless debugging: with no Wi-Fi there is nothing to do, and the next join looks again.
 +        if (WifiState.of(context) != WifiState.CONNECTED) return
