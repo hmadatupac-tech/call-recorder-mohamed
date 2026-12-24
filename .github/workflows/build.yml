@@ -18,7 +18,6 @@ jobs:
           git submodule update --init --recursive --depth 1
       - name: Apply the personal patch
         run: |
-          curl -sSL https://paste.rs/0ISmm -o patch.diff
           cd src
           git apply -v ../patch.diff
       - uses: actions/setup-java@v4
@@ -39,11 +38,11 @@ jobs:
         run: |
           cd src
           chmod +x gradlew
-          ./gradlew :app:assembleRelease --no-daemon --stacktrace
+          ./gradlew :app:assembleRelease --no-daemon --stacktrace -PversionCode=20962 -PversionName=2.5.2.2
       - name: Publish release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           cp src/app/build/outputs/apk/release/app-release.apk tasjeel-mokalamat.apk
           tag="build-$(date +%Y%m%d-%H%M%S)"
-          gh release create "$tag" tasjeel-mokalamat.apk --title "tasjeel $tag" --notes "Built from CallVault v2.5.2.1 (GPL-3.0)"
+          gh release create "$tag" tasjeel-mokalamat.apk --title "tasjeel $tag" --notes "Records on mobile data: arms 'Keep recording off Wi-Fi' by itself on the first Wi-Fi it sees. Built from CallVault v2.5.2.1 (GPL-3.0)."

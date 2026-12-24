@@ -1,0 +1,494 @@
+diff --git a/app/build.gradle.kts b/app/build.gradle.kts
+index 7102513..d5ba6a2 100644
+--- a/app/build.gradle.kts
++++ b/app/build.gradle.kts
+@@ -216,7 +216,7 @@ android {
+     ndkVersion = "27.2.12479018"
+ 
+     defaultConfig {
+-        applicationId = "com.baba.callvault"
++        applicationId = "com.mohamed.callrecorder"
+         minSdk = 30
+         targetSdk = 36
+         versionCode = ciVersionCode.get()
+@@ -240,7 +240,7 @@ android {
+         // Default provider authority. Only an isolated instrumented build overrides it; every normal
+         // build resolves to exactly the string RecorderBinderProvider.AUTHORITY hardcodes, so release
+         // output is unchanged.
+-        manifestPlaceholders["recorderAuthority"] = "com.baba.callvault.recorder"
++        manifestPlaceholders["recorderAuthority"] = "com.mohamed.callrecorder.recorder"
+ 
+         // 16 KB page sizes (Android 15+ devices that run with 16 KB pages). NDK 27 still links with
+         // 4 KB LOAD-segment alignment by default, and a 4 KB-aligned .so fails to load on such a phone.
+diff --git a/app/src/main/java/com/baba/callvault/MainActivity.kt b/app/src/main/java/com/baba/callvault/MainActivity.kt
+index ba55520..041b014 100644
+--- a/app/src/main/java/com/baba/callvault/MainActivity.kt
++++ b/app/src/main/java/com/baba/callvault/MainActivity.kt
+@@ -146,6 +146,25 @@ class MainActivity : AppCompatActivity() {
+ 
+     override fun onCreate(savedInstanceState: Bundle?) {
+         super.onCreate(savedInstanceState)
++        // Personal build: ask once for the battery-optimisation exemption, so the phone's battery
++        // manager stops killing the recorder in the background.
++        runCatching {
++            val power = getSystemService(POWER_SERVICE) as? android.os.PowerManager
++            val asked = getSharedPreferences("personal_build", MODE_PRIVATE)
++            if (power != null && !power.isIgnoringBatteryOptimizations(packageName) && !asked.getBoolean("battery_asked", false)) {
++                asked.edit().putBoolean("battery_asked", true).apply()
++                startActivity(
++                    android.content.Intent(
++                        android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
++                        android.net.Uri.parse("package:" + packageName)
++                    )
++                )
++            }
++        }
++        // Personal build: arm "Keep recording off Wi-Fi" by itself (the opt-in is on by default), so
++        // calls record on mobile data without the person pressing the Settings toggle first. Needs
++        // Wi-Fi once; nothing happens off Wi-Fi.
++        runCatching { com.baba.callvault.integrations.adb.OfflineAutoSetup.request(this) }
+         // Cold start. Both of the PendingIntents that use FLAG_ACTIVITY_CLEAR_TOP arrive this way
+         // rather than through onNewIntent whenever the Activity is not already on top, because the
+         // launch mode is `standard`: CLEAR_TOP with no SINGLE_TOP destroys the existing instance and
+diff --git a/app/src/main/java/com/baba/callvault/data/AppPreferences.kt b/app/src/main/java/com/baba/callvault/data/AppPreferences.kt
+index 6bc4c18..5dbdfa1 100644
+--- a/app/src/main/java/com/baba/callvault/data/AppPreferences.kt
++++ b/app/src/main/java/com/baba/callvault/data/AppPreferences.kt
+@@ -182,8 +182,8 @@ class AppPreferences(context: Context) {
+         // when the rules below say so, otherwise offer a Record button. False is the opt-in
+         // "app calls only" mode — no recording AND no standby notification for phone calls.
+         const val CARRIER_RECORDING_ENABLED = true
+-        const val AUTO_RECORD_INCOMING = false
+-        const val AUTO_RECORD_OUTGOING = false
++        const val AUTO_RECORD_INCOMING = true
++        const val AUTO_RECORD_OUTGOING = true
+         const val RECORD_FROM_ANSWER = false
+ 
+         // --- Keep or delete after the call ---
+@@ -839,7 +839,7 @@ class AppPreferences(context: Context) {
+      * [com.baba.callvault.integrations.adb.AdbShell.ensureConnected] prefers the loopback port so calls
+      * record with no Wi-Fi.
+      */
+-    fun isOfflineRecordingEnabled() = getBoolean(Key.OFFLINE_RECORDING_ENABLED, false)
++    fun isOfflineRecordingEnabled() = getBoolean(Key.OFFLINE_RECORDING_ENABLED, true)
+ 
+     /** The stuck-microphone heal's last failure ([com.baba.callvault.services.recording.MicHealProblem.encode]); null when none. */
+     fun getMicHealProblem(): String? = getString(Key.MIC_HEAL_PROBLEM)
+diff --git a/app/src/main/java/com/baba/callvault/integrations/adb/OfflineAutoSetup.kt b/app/src/main/java/com/baba/callvault/integrations/adb/OfflineAutoSetup.kt
+new file mode 100644
+index 0000000..67e8d13
+--- /dev/null
++++ b/app/src/main/java/com/baba/callvault/integrations/adb/OfflineAutoSetup.kt
+@@ -0,0 +1,103 @@
++/*
++ * CallVault: FOSS call recording, self-contained over embedded ADB
++ *  Copyright (C) 2026-present The CallVault Authors
++ *  This software is licensed under the GNU General Public License v3 or later, with additional terms as permitted under Section 7.
++ *  The full license text is available in the LICENSE file at the root of this project.
++ *  This software is distributed WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
++ */
++
++package com.baba.callvault.integrations.adb
++
++import android.content.Context
++import com.baba.callvault.data.AppPreferences
++import com.baba.callvault.server.RecorderBackend
++import com.baba.callvault.utils.AppLogger
++
++/**
++ * Personal build: keeps "Keep recording off Wi-Fi" armed, so calls record on mobile data.
++ *
++ * The opt-in only opens the loopback port when someone presses the Settings toggle. This build turns that
++ * opt-in on by default, and nothing ever pressed the toggle, so the port stayed closed: every call away
++ * from Wi-Fi was missed, and the screen could only say "Recording is off until Wi-Fi".
++ *
++ * Arming needs Wi-Fi once (Wireless debugging is the only door to `adb tcpip` on a stock phone), so this
++ * looks whenever the phone is on a network — the keep-alive's join callback and every app start — and
++ * switches USB debugging on first when it is off, because the loopback listener lives inside `adbd` and
++ * Android stops `adbd` away from Wi-Fi without it. After that the listener answers on 127.0.0.1 with no
++ * network at all, until the phone restarts.
++ *
++ * Nothing here touches a call in progress: arming restarts `adbd`, so a live recording is left alone and
++ * the next look tries again.
++ */
++object OfflineAutoSetup {
++
++    private const val TAG = "OfflineAutoSetup"
++
++    /** The shortest gap between two looks, so a burst of network callbacks does not start a thread each. */
++    private const val LOOK_MIN_MS = 20_000L
++
++    /** How long to wait after an attempt that could not arm before looking again. */
++    private const val RETRY_MS = 10 * 60 * 1000L
++
++    /** Attempts per process: a phone that refuses (Wireless debugging kept off, an OEM block) is not fought forever. */
++    private const val MAX_ATTEMPTS = 5
++
++    private val lock = Any()
++    private var attempts = 0
++    private var lastLookAt = 0L
++    private var lastAttemptAt = 0L
++    private var running = false
++
++    /** Looks at the off-Wi-Fi setup on a thread of its own. Cheap, and safe to call as often as the caller likes. */
++    fun request(context: Context) {
++        val app = context.applicationContext
++        val now = System.currentTimeMillis()
++        synchronized(lock) {
++            if (running) return
++            if (now - lastLookAt < LOOK_MIN_MS) return
++            lastLookAt = now
++            running = true
++        }
++        Thread {
++            try {
++                look(app)
++            } catch (t: Throwable) {
++                AppLogger.w(TAG, "off-Wi-Fi setup failed: ${t.message}")
++            } finally {
++                synchronized(lock) { running = false }
++            }
++        }.apply { isDaemon = true; name = "cv-offline-auto" }.start()
++    }
++
++    private fun look(context: Context) {
++        if (!AppPreferences(context).isOfflineRecordingEnabled()) return
++        if (runCatching { AdbShell.isLoopbackArmed(context) }.getOrDefault(true)) return
++        // Arming goes through Wireless debugging: with no Wi-Fi there is nothing to do, and the next join looks again.
++        if (WifiState.of(context) != WifiState.CONNECTED) return
++        // Arming restarts adbd, which would end the call being recorded.
++        if (CallBlockReason.now(context) != null) return
++        val now = System.currentTimeMillis()
++        synchronized(lock) {
++            if (attempts >= MAX_ATTEMPTS) return
++            if (now - lastAttemptAt < RETRY_MS) return
++            attempts++
++            lastAttemptAt = now
++        }
++        // The listener lives inside adbd, and Android stops adbd away from Wi-Fi when USB debugging is
++        // off. Turning it on is what the opt-in needs; without the grant to write it, that one toggle is
++        // the person's own step and the notice names it.
++        if (AdbShell.usbDebuggingState(context).isOff) {
++            if (!AdbShell.hasWriteSecureSettings(context)) return
++            val on = runCatching { UsbDebuggingRestorer.turnOn(context, "automatic") }.getOrDefault(false)
++            AppLogger.i(TAG, "off-Wi-Fi setup: USB debugging turned on = $on")
++            if (!on) return
++        }
++        val armed = runCatching { AdbShell.armLoopbackIfNeeded(context) }.getOrDefault(false)
++        AppLogger.i(TAG, "off-Wi-Fi setup: loopback armed = $armed")
++        if (!armed) return
++        // Arming restarted adbd, so the recorder that was running went with it: bring it back on the new
++        // listener now instead of waiting for the next keep-alive tick.
++        runCatching { RecorderBackend.ensureRunning(context) }
++            .onFailure { AppLogger.w(TAG, "off-Wi-Fi setup: relaunch failed: ${it.message}") }
++    }
++}
+diff --git a/app/src/main/java/com/baba/callvault/server/RecorderBinderProvider.kt b/app/src/main/java/com/baba/callvault/server/RecorderBinderProvider.kt
+index 29f203d..45af8fe 100644
+--- a/app/src/main/java/com/baba/callvault/server/RecorderBinderProvider.kt
++++ b/app/src/main/java/com/baba/callvault/server/RecorderBinderProvider.kt
+@@ -443,7 +443,7 @@ class RecorderBinderProvider : ContentProvider() {
+         private const val FALLBACK_RECORD_WAIT_MS = 2_000L
+ 
+         /** Provider authority registered in the manifest; the daemon resolves "<authority>". */
+-        const val AUTHORITY = "com.baba.callvault.recorder"
++        const val AUTHORITY = "com.mohamed.callrecorder.recorder"
+ 
+         /** Mirrors ShizukuProvider.METHOD_SEND_BINDER. */
+         const val METHOD_SEND_BINDER = "sendBinder"
+diff --git a/app/src/main/java/com/baba/callvault/services/recording/DaemonKeepAliveService.kt b/app/src/main/java/com/baba/callvault/services/recording/DaemonKeepAliveService.kt
+index b9ad4a5..b7dd9c1 100644
+--- a/app/src/main/java/com/baba/callvault/services/recording/DaemonKeepAliveService.kt
++++ b/app/src/main/java/com/baba/callvault/services/recording/DaemonKeepAliveService.kt
+@@ -910,6 +910,9 @@ class DaemonKeepAliveService : Service() {
+             watchdogHandler.postDelayed(relaunchAfterWifiJoin, WIFI_JOIN_SETTLE_MS)
+             // A new Wi-Fi can change the answer, so a backed-off relaunch loop starts over at once (BabApps item 143).
+             endBackoff(BackoffEnd.WIFI_JOINED)
++            // Personal build: the off-Wi-Fi listener is armed on Wi-Fi or nowhere, so a join is the moment.
++            watchdogHandler.removeCallbacks(offlineAutoSetup)
++            watchdogHandler.postDelayed(offlineAutoSetup, WIFI_JOIN_SETTLE_MS)
+             // The callback also fires for a Wi-Fi that was already up when it was registered (every service start):
+             // that is not a join, and it must not arm the toggle (review H1).
+             if (isRealWifiJoin()) {
+@@ -1123,6 +1126,10 @@ class DaemonKeepAliveService : Service() {
+         AppPauseWatch.start(applicationContext)
+         ensureOwnChannel()
+ 
++        // Personal build: keep the off-Wi-Fi listener armed. Arming needs Wi-Fi once, so this runs at
++        // every service start and at every network change (see the Wi-Fi join callback).
++        watchdogHandler.postDelayed(offlineAutoSetup, WIFI_JOIN_SETTLE_MS)
++
+         // The debugging switches are our embedded ADB's business only. This service outlives a mode switch, so the
+         // watchers are reconciled with the mode now and again at every start and tick (P1a review).
+         reconcileAdbWatchers(WatchWhy.CREATE)
+@@ -1131,6 +1138,11 @@ class DaemonKeepAliveService : Service() {
+     /** True while the debugging-switch observers, screen receiver and Wi-Fi callback are registered. */
+     @Volatile private var watchersForAdb = false
+ 
++    /** Personal build: arms "Keep recording off Wi-Fi" on a thread of its own; a no-op once it is armed. */
++    private val offlineAutoSetup = Runnable {
++        runCatching { com.baba.callvault.integrations.adb.OfflineAutoSetup.request(applicationContext) }
++    }
++
+     /** Registers or drops the ADB watchers so they match the mode as it is NOW; one always-on line per change. */
+     private fun reconcileAdbWatchers(why: WatchWhy) {
+         when (KeepAlivePolicy.reconcileWatchers(watchersForAdb, usesAdb())) {
+diff --git a/app/src/main/java/com/baba/callvault/ui/screens/DisclaimerScreen.kt b/app/src/main/java/com/baba/callvault/ui/screens/DisclaimerScreen.kt
+index 83ef424..32f9686 100644
+--- a/app/src/main/java/com/baba/callvault/ui/screens/DisclaimerScreen.kt
++++ b/app/src/main/java/com/baba/callvault/ui/screens/DisclaimerScreen.kt
+@@ -9,6 +9,12 @@
+ 
+ package com.baba.callvault.ui.screens
+ 
++import android.content.Context
++import android.content.Intent
++import android.net.Uri
++import android.os.PowerManager
++import android.provider.Settings
++
+ import androidx.compose.foundation.background
+ import androidx.compose.foundation.layout.Arrangement
+ import androidx.compose.foundation.layout.Box
+@@ -45,6 +51,7 @@ import androidx.compose.runtime.setValue
+ import androidx.compose.ui.Alignment
+ import androidx.compose.ui.Modifier
+ import androidx.compose.ui.draw.clip
++import androidx.compose.ui.platform.LocalContext
+ import androidx.compose.ui.res.stringResource
+ import androidx.compose.ui.semantics.Role
+ import androidx.compose.ui.text.style.LineBreak
+@@ -79,6 +86,7 @@ import com.baba.callvault.ui.theme.CallVaultTheme
+ fun DisclaimerScreen(onContinue: () -> Unit, modifier: Modifier = Modifier) {
+     // [rememberSaveable] allow for the values to survive configuration
+     // changes (like when recompose is triggered by a screen rotation)
++    val context = LocalContext.current
+     var hasAccepted by rememberSaveable { mutableStateOf(false) }
+     var hasScrolledToBottom by rememberSaveable { mutableStateOf(false) }
+ 
+@@ -93,7 +101,6 @@ fun DisclaimerScreen(onContinue: () -> Unit, modifier: Modifier = Modifier) {
+     }
+ 
+     // Continue button — enabled once the notice has been read to the end and acknowledged.
+-    val canContinue = hasAccepted && hasScrolledToBottom
+ 
+     // Surface ensures the Material 3 background colour fills the screen correctly.
+     Surface(
+@@ -135,71 +142,47 @@ fun DisclaimerScreen(onContinue: () -> Unit, modifier: Modifier = Modifier) {
+                 )
+             }
+ 
+-            // The legal disclaimer body in a styled, scrollable card (muted, with subtle inner scroll).
++            // One short note on first launch: a single acknowledgement, no scroll gate and no checkbox.
+             CvCard(
+                 modifier = Modifier.weight(1f),
+                 contentPadding = PaddingValues(0.dp)
+             ) {
+                 CvSectionHeader(
+-                    text = stringResource(R.string.disclaimer_ui_body_header),
++                    text = stringResource(R.string.first_run_note_header),
+                     modifier = Modifier.padding(start = 18.dp, top = 16.dp)
+                 )
+-                SelectionContainer {
+-                    Text(
+-                        // URLs (the fork notice's upstream link, the Wikipedia page) open in the browser.
+-                        text = linkifyUrls(
+-                            stringResource(R.string.disclaimer_body),
+-                            MaterialTheme.colorScheme.primary
+-                        ),
+-                        modifier = Modifier
+-                            .verticalScroll(scrollState)
+-                            .padding(horizontal = 18.dp, vertical = 12.dp),
+-                        style = MaterialTheme.typography.bodySmall.copy(
+-                            lineBreak = LineBreak.Paragraph
+-                        ),
+-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+-                    )
+-                }
+-            }
+-
+-            // Acknowledgement checkbox — only becomes interactive after the user scrolls down.
+-            Row(
+-                modifier = Modifier
+-                    .fillMaxWidth()
+-                    .clip(MaterialTheme.shapes.medium)
+-                    .toggleable(
+-                        value = hasAccepted,
+-                        onValueChange = { if (hasScrolledToBottom) hasAccepted = it },
+-                        role = Role.Checkbox,
+-                        enabled = hasScrolledToBottom
+-                    )
+-                    .padding(vertical = 4.dp),
+-                verticalAlignment = Alignment.CenterVertically,
+-                horizontalArrangement = Arrangement.spacedBy(12.dp)
+-            ) {
+-                Checkbox(
+-                    checked = hasAccepted,
+-                    onCheckedChange = null, // Handled by the Row's toggleable modifier above.
+-                    enabled = hasScrolledToBottom
+-                )
+                 Text(
+-                    text = if (hasScrolledToBottom) stringResource(R.string.disclaimer_checkbox_label)
+-                    else stringResource(R.string.disclaimer_ui_scroll_hint),
+-                    style = MaterialTheme.typography.bodyMedium,
+-                    // Dim the label to signal it's not yet interactive.
+-                    color = if (hasScrolledToBottom) MaterialTheme.colorScheme.onBackground
+-                    else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
++                    text = stringResource(R.string.first_run_note_body),
++                    modifier = Modifier
++                        .verticalScroll(scrollState)
++                        .padding(horizontal = 18.dp, vertical = 12.dp),
++                    style = MaterialTheme.typography.bodyMedium.copy(
++                        lineBreak = LineBreak.Paragraph
++                    ),
++                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                 )
+             }
+ 
+             // Continue button — a read prompt until the notice has been scrolled through, then "Continue".
+             CvPrimaryButton(
+-                text = when {
+-                    !hasScrolledToBottom -> stringResource(R.string.disclaimer_must_read)
+-                    else -> stringResource(R.string.general_continue)
++                text = stringResource(R.string.first_run_ack),
++                onClick = {
++                    // Ask for the battery-optimisation exemption once, so the phone's battery manager
++                    // stops killing the recorder in the background. Failure is harmless: continue.
++                    val power = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
++                    if (power != null && !power.isIgnoringBatteryOptimizations(context.packageName)) {
++                        runCatching {
++                            context.startActivity(
++                                Intent(
++                                    Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
++                                    Uri.parse("package:" + context.packageName)
++                                )
++                            )
++                        }
++                    }
++                    onContinue()
+                 },
+-                onClick = onContinue,
+-                enabled = canContinue
++                enabled = true
+             )
+         }
+     }
+diff --git a/app/src/main/java/com/baba/callvault/ui/screens/SettingsAboutDebugSection.kt b/app/src/main/java/com/baba/callvault/ui/screens/SettingsAboutDebugSection.kt
+index 9a694d8..60db30a 100644
+--- a/app/src/main/java/com/baba/callvault/ui/screens/SettingsAboutDebugSection.kt
++++ b/app/src/main/java/com/baba/callvault/ui/screens/SettingsAboutDebugSection.kt
+@@ -38,6 +38,7 @@ import androidx.compose.runtime.mutableStateOf
+ import androidx.compose.runtime.getValue
+ import androidx.compose.runtime.setValue
+ import com.baba.callvault.R
++import com.baba.callvault.system.openUrl
+ import com.baba.callvault.system.copyToClipboard
+ import com.baba.callvault.system.openOriginalProjectRepo
+ import com.baba.callvault.system.openTelegramGroup
+@@ -59,6 +60,8 @@ import androidx.compose.ui.window.Dialog
+ import androidx.compose.ui.window.DialogProperties
+ import androidx.compose.material.icons.filled.Favorite
+ import androidx.compose.material.icons.filled.Gavel
++import androidx.compose.material.icons.filled.Person
++import androidx.compose.material.icons.filled.Code
+ import androidx.compose.material.icons.filled.Save
+ 
+ /**
+@@ -353,6 +356,9 @@ private fun DebugLogViewer(onDismiss: () -> Unit, onShare: () -> Unit, onSave: (
+  * @param versionString         The formatted app-version string to display.
+  * @param onShowLicenses        Called when the user taps "View Licenses".
+  */
++/** GPL-3.0: the upstream project this personal build is based on. */
++private const val CALLVAULT_UPSTREAM_URL = "https://github.com/madkongo/CallVault"
++
+ @Composable
+ internal fun AboutSection(
+     versionString: String,
+@@ -381,6 +387,17 @@ internal fun AboutSection(
+ 
+         SettingsDivider()
+ 
++        // Personal build: the person this copy of the app was made for.
++        NavigationRow(
++            icon = Icons.Filled.Person,
++            label = stringResource(R.string.app_developer_credit),
++            value = "",
++            showChevron = false,
++            keepSupportingInline = true,
++        )
++
++        SettingsDivider()
++
+         // Required fork attribution under the upstream license (GPLv3 §7). Opens the upstream repo.
+         NavigationRow(
+             icon = Icons.Filled.Gavel,
+@@ -392,6 +409,17 @@ internal fun AboutSection(
+ 
+         SettingsDivider()
+ 
++        // GPL-3.0: this build is based on CallVault; its source stays available here.
++        NavigationRow(
++            icon = Icons.Filled.Code,
++            label = stringResource(R.string.settings_upstream_source_label),
++            value = stringResource(R.string.settings_upstream_source_value),
++            supporting = stringResource(R.string.settings_ui_open_repo_hint),
++            onClick = { context.openUrl(CALLVAULT_UPSTREAM_URL) }
++        )
++
++        SettingsDivider()
++
+         // Optional "support development" link. Opens the Support dialog (Ko-fi and PayPal); both open in the browser.
+         NavigationRow(
+             icon = Icons.Filled.Favorite,
+diff --git a/app/src/main/res/values-ar/strings_554.xml b/app/src/main/res/values-ar/strings_554.xml
+index 030e757..27e6507 100644
+--- a/app/src/main/res/values-ar/strings_554.xml
++++ b/app/src/main/res/values-ar/strings_554.xml
+@@ -7,7 +7,7 @@
+     <string name="readiness_restart_text">يجب إعداد التسجيل بدون Wi-Fi من جديد بعد إعادة التشغيل. اتصل بشبكة Wi-Fi استخدمتها من قبل. لا حاجة إلى إنترنت.</string>
+     <string name="readiness_until_wifi_title">التسجيل متوقف حتى تتوفر شبكة Wi-Fi</string>
+     <string name="readiness_until_wifi_text">توقف المسجّل ولا يمكنه البدء من جديد إلا عبر Wi-Fi. اتصل بشبكة Wi-Fi استخدمتها من قبل. لا حاجة إلى إنترنت.</string>
+-    <string name="readiness_wifi_card_body">لا تُسجَّل المكالمات. 1. اتصل بشبكة Wi-Fi استخدمتها من قبل. تصلح أيضًا نقطة اتصال هاتف آخر؛ أما نقطة اتصال هذا الهاتف نفسه فلا. 2. إذا سألك Android «السماح بالتصحيح اللاسلكي على هذه الشبكة؟»، فعّل «السماح دائمًا على هذه الشبكة» واضغط على «السماح». يبدأ التسجيل من جديد من تلقاء نفسه خلال دقيقة.</string>
++    <string name="readiness_wifi_card_body">لا تُسجَّل المكالمات. 1. اتصل بشبكة Wi-Fi استخدمتها من قبل. تصلح أيضًا نقطة اتصال هاتف آخر؛ أما نقطة اتصال هذا الهاتف نفسه فلا. 2. إذا سألك Android «السماح بالتصحيح اللاسلكي على هذه الشبكة؟»، فعّل «السماح دائمًا على هذه الشبكة» واضغط على «السماح». يتولى التطبيق هذا الإعداد تلقائيًا بمجرد اتصالك بشبكة Wi-Fi، ثم يبدأ التسجيل من جديد من تلقاء نفسه خلال دقيقة.</string>
+     <string name="readiness_action_wifi_settings">إعدادات Wi-Fi</string>
+     <string name="recording_error_start_failed_no_wifi">لا تُسجَّل هذه المكالمة. المسجّل متوقف ولا يمكنه البدء من جديد إلا عبر Wi-Fi.</string>
+     <string name="recording_error_start_failed_allow_wifi">لا تُسجَّل هذه المكالمة. لم يسمح Android بالتصحيح اللاسلكي على شبكة Wi-Fi هذه. اضغط على «السماح بشبكة Wi-Fi هذه» في إشعار CallVault.</string>
+diff --git a/app/src/main/res/values/strings.xml b/app/src/main/res/values/strings.xml
+index f253005..94468e6 100644
+--- a/app/src/main/res/values/strings.xml
++++ b/app/src/main/res/values/strings.xml
+@@ -11,7 +11,7 @@
+     <!-- ========================================== -->
+     <!-- GENERAL MESSAGES & APP LEVEL               -->
+     <!-- ========================================== -->
+-    <string name="app_name" translatable="false">CallVault</string>
++    <string name="app_name" translatable="false">تسجيل مكالمات</string>
+     <string name="general_close">Close</string>
+     <!-- Spoken by TalkBack for a section header that folds open and shut. -->
+     <string name="voicemail_contact_label">Voicemail</string>
+@@ -396,6 +396,12 @@
+     <string name="settings_view_licenses">View Licenses</string>
+     <string name="settings_scrcpy_server" translatable="false">Scrcpy-Server: %1$s</string>
+     <string name="settings_fork_attribution" translatable="false">CallVault is a fork of ShizuCallRecorder</string>
++    <string name="app_developer_credit" translatable="false">تطوير وتصميم: محمد المرشدي</string>
++    <string name="first_run_note_header" translatable="false">قبل ما تبدأ</string>
++    <string name="first_run_note_body" translatable="false">التطبيق بيسجل مكالماتك ويحفظها على موبايلك انت بس. تسجيل المكالمات ليه قوانين مختلفة من بلد لبلد؛ لو القانون بيلزمك تعرّف الطرف التاني، ده مسؤوليتك انت. التطبيق مبني على CallVault مفتوح المصدر برخصة GPL-3.0.</string>
++    <string name="first_run_ack" translatable="false">فهمت</string>
++    <string name="settings_upstream_source_label" translatable="false">المصدر: CallVault (GPL-3.0)</string>
++    <string name="settings_upstream_source_value" translatable="false">github.com/madkongo/CallVault</string>
+     <string name="settings_fork_attribution_supporting" translatable="false">github.com/kitsumed/ShizuCallRecorder</string>
+     <string name="settings_support_label">Support development</string>
+     <string name="settings_support_value">Buy me a coffee</string>
+diff --git a/app/src/main/res/values/strings_554.xml b/app/src/main/res/values/strings_554.xml
+index e53cf72..3f9d05f 100644
+--- a/app/src/main/res/values/strings_554.xml
++++ b/app/src/main/res/values/strings_554.xml
+@@ -12,7 +12,7 @@
+     <string name="readiness_until_wifi_title">Recording is off until Wi-Fi</string>
+     <string name="readiness_until_wifi_text">The recorder stopped and can only start again on Wi-Fi. Connect to a Wi-Fi network you have used before. Internet is not needed.</string>
+     <!-- S-6 / S-7 (the title is S-4's or S-5's) -->
+-    <string name="readiness_wifi_card_body">Calls are not being recorded. 1. Connect to a Wi-Fi network you have used before. Another phone\'s hotspot works too; this phone\'s own hotspot does not. 2. If Android asks \"Allow wireless debugging on this network?\", tick \"Always allow on this network\" and tap Allow. Recording starts again by itself within a minute.</string>
++    <string name="readiness_wifi_card_body">Calls are not being recorded. 1. Connect to a Wi-Fi network you have used before. Another phone\'s hotspot works too; this phone\'s own hotspot does not. 2. If Android asks \"Allow wireless debugging on this network?\", tick \"Always allow on this network\" and tap Allow. CallVault does this set-up by itself as soon as you join a Wi-Fi network, then recording starts again by itself within a minute.</string>
+     <string name="readiness_action_wifi_settings">Wi-Fi settings</string>
+     <!-- S-8 -->
+     <string name="recording_error_start_failed_no_wifi">This call isn\'t being recorded. The recorder is stopped and can only start again on Wi-Fi.</string>
