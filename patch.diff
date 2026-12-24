@@ -76,7 +76,7 @@ index 6bc4c18..5dbdfa1 100644
      fun getMicHealProblem(): String? = getString(Key.MIC_HEAL_PROBLEM)
 diff --git a/app/src/main/java/com/baba/callvault/integrations/adb/OfflineAutoSetup.kt b/app/src/main/java/com/baba/callvault/integrations/adb/OfflineAutoSetup.kt
 new file mode 100644
-index 0000000..fff79ec
+index 0000000..cb68a84
 --- /dev/null
 +++ b/app/src/main/java/com/baba/callvault/integrations/adb/OfflineAutoSetup.kt
 @@ -0,0 +1,104 @@
@@ -103,10 +103,10 @@ index 0000000..fff79ec
 + * from Wi-Fi was missed, and the screen could only say "Recording is off until Wi-Fi".
 + *
 + * Arming needs Wi-Fi once (Wireless debugging is the only door to `adb tcpip` on a stock phone), so this
-+ * looks whenever the phone is on a network — the keep-alive's join callback and every app start — and
-+ * switches USB debugging on first when it is off, because the loopback listener lives inside `adbd` and
-+ * Android stops `adbd` away from Wi-Fi without it. After that the listener answers on 127.0.0.1 with no
-+ * network at all, until the phone restarts.
++ * looks whenever the phone is on a network — the keep-alive's join callback and every app start. It never
++ * touches a debugging switch: USB debugging is the person's own setting, and with it off the listener
++ * would die at the first Wi-Fi drop, so nothing is armed and the screen says what is missing. With it on,
++ * the listener answers on 127.0.0.1 with no network at all, until the phone restarts.
 + *
 + * Nothing here touches a call in progress: arming restarts `adbd`, so a live recording is left alone and
 + * the next look tries again.
@@ -168,12 +168,12 @@ index 0000000..fff79ec
 +            lastAttemptAt = now
 +        }
 +        // The listener lives inside adbd, and Android stops adbd away from Wi-Fi when USB debugging is
-+        // off. Turning it on is what the opt-in needs. The write goes through the recorder's shell uid
-+        // when the app's own grant is missing, so it is tried either way and only a failure stops us.
++        // off. This build never switches that setting on: it is the person's own, and the screen says in
++        // one line that it is what mobile-data recording needs. Arming without it would only be undone by
++        // the first Wi-Fi drop, so nothing is armed and nothing is written.
 +        if (AdbShell.usbDebuggingState(context).isOff) {
-+            val on = runCatching { UsbDebuggingRestorer.turnOn(context, "automatic") }.getOrDefault(false)
-+            AppLogger.i(TAG, "off-Wi-Fi setup: USB debugging turned on = $on")
-+            if (!on) return
++            AppLogger.i(TAG, "off-Wi-Fi setup: USB debugging is off; not arming")
++            return
 +        }
 +        val armed = runCatching { AdbShell.armLoopbackIfNeeded(context) }.getOrDefault(false)
 +        AppLogger.i(TAG, "off-Wi-Fi setup: loopback armed = $armed")
@@ -442,7 +442,7 @@ index 9a694d8..60db30a 100644
          NavigationRow(
              icon = Icons.Filled.Favorite,
 diff --git a/app/src/main/res/values-ar/strings_554.xml b/app/src/main/res/values-ar/strings_554.xml
-index 030e757..27e6507 100644
+index 030e757..8c7540b 100644
 --- a/app/src/main/res/values-ar/strings_554.xml
 +++ b/app/src/main/res/values-ar/strings_554.xml
 @@ -7,7 +7,7 @@
@@ -450,7 +450,7 @@ index 030e757..27e6507 100644
      <string name="readiness_until_wifi_title">التسجيل متوقف حتى تتوفر شبكة Wi-Fi</string>
      <string name="readiness_until_wifi_text">توقف المسجّل ولا يمكنه البدء من جديد إلا عبر Wi-Fi. اتصل بشبكة Wi-Fi استخدمتها من قبل. لا حاجة إلى إنترنت.</string>
 -    <string name="readiness_wifi_card_body">لا تُسجَّل المكالمات. 1. اتصل بشبكة Wi-Fi استخدمتها من قبل. تصلح أيضًا نقطة اتصال هاتف آخر؛ أما نقطة اتصال هذا الهاتف نفسه فلا. 2. إذا سألك Android «السماح بالتصحيح اللاسلكي على هذه الشبكة؟»، فعّل «السماح دائمًا على هذه الشبكة» واضغط على «السماح». يبدأ التسجيل من جديد من تلقاء نفسه خلال دقيقة.</string>
-+    <string name="readiness_wifi_card_body">لا تُسجَّل المكالمات. 1. اتصل بشبكة Wi-Fi استخدمتها من قبل. تصلح أيضًا نقطة اتصال هاتف آخر؛ أما نقطة اتصال هذا الهاتف نفسه فلا. 2. إذا سألك Android «السماح بالتصحيح اللاسلكي على هذه الشبكة؟»، فعّل «السماح دائمًا على هذه الشبكة» واضغط على «السماح». يتولى التطبيق هذا الإعداد تلقائيًا بمجرد اتصالك بشبكة Wi-Fi، ثم يبدأ التسجيل من جديد من تلقاء نفسه خلال دقيقة.</string>
++    <string name="readiness_wifi_card_body">لا تُسجَّل المكالمات. 1. اتصل بشبكة Wi-Fi استخدمتها من قبل. تصلح أيضًا نقطة اتصال هاتف آخر؛ أما نقطة اتصال هذا الهاتف نفسه فلا. 2. إذا سألك Android «السماح بالتصحيح اللاسلكي على هذه الشبكة؟»، فعّل «السماح دائمًا على هذه الشبكة» واضغط على «السماح». ولتسجيل المكالمات على بيانات الموبايل، فعّل «تصحيح أخطاء USB» من خيارات المطوّرين. يتولى التطبيق إعداد الشبكة تلقائيًا بمجرد اتصالك بشبكة Wi-Fi، ثم يبدأ التسجيل من جديد من تلقاء نفسه خلال دقيقة.</string>
      <string name="readiness_action_wifi_settings">إعدادات Wi-Fi</string>
      <string name="recording_error_start_failed_no_wifi">لا تُسجَّل هذه المكالمة. المسجّل متوقف ولا يمكنه البدء من جديد إلا عبر Wi-Fi.</string>
      <string name="recording_error_start_failed_allow_wifi">لا تُسجَّل هذه المكالمة. لم يسمح Android بالتصحيح اللاسلكي على شبكة Wi-Fi هذه. اضغط على «السماح بشبكة Wi-Fi هذه» في إشعار CallVault.</string>
@@ -481,7 +481,7 @@ index f253005..94468e6 100644
      <string name="settings_support_label">Support development</string>
      <string name="settings_support_value">Buy me a coffee</string>
 diff --git a/app/src/main/res/values/strings_554.xml b/app/src/main/res/values/strings_554.xml
-index e53cf72..3f9d05f 100644
+index e53cf72..3c20ff4 100644
 --- a/app/src/main/res/values/strings_554.xml
 +++ b/app/src/main/res/values/strings_554.xml
 @@ -12,7 +12,7 @@
@@ -489,7 +489,7 @@ index e53cf72..3f9d05f 100644
      <string name="readiness_until_wifi_text">The recorder stopped and can only start again on Wi-Fi. Connect to a Wi-Fi network you have used before. Internet is not needed.</string>
      <!-- S-6 / S-7 (the title is S-4's or S-5's) -->
 -    <string name="readiness_wifi_card_body">Calls are not being recorded. 1. Connect to a Wi-Fi network you have used before. Another phone\'s hotspot works too; this phone\'s own hotspot does not. 2. If Android asks \"Allow wireless debugging on this network?\", tick \"Always allow on this network\" and tap Allow. Recording starts again by itself within a minute.</string>
-+    <string name="readiness_wifi_card_body">Calls are not being recorded. 1. Connect to a Wi-Fi network you have used before. Another phone\'s hotspot works too; this phone\'s own hotspot does not. 2. If Android asks \"Allow wireless debugging on this network?\", tick \"Always allow on this network\" and tap Allow. CallVault does this set-up by itself as soon as you join a Wi-Fi network, then recording starts again by itself within a minute.</string>
++    <string name="readiness_wifi_card_body">Calls are not being recorded. 1. Connect to a Wi-Fi network you have used before. Another phone\'s hotspot works too; this phone\'s own hotspot does not. 2. If Android asks \"Allow wireless debugging on this network?\", tick \"Always allow on this network\" and tap Allow. To record calls on mobile data, turn on \"USB debugging\" in Developer options. CallVault does the network set-up by itself as soon as you join a Wi-Fi network, then recording starts again by itself within a minute.</string>
      <string name="readiness_action_wifi_settings">Wi-Fi settings</string>
      <!-- S-8 -->
      <string name="recording_error_start_failed_no_wifi">This call isn\'t being recorded. The recorder is stopped and can only start again on Wi-Fi.</string>

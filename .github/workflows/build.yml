@@ -38,11 +38,11 @@ jobs:
         run: |
           cd src
           chmod +x gradlew
-          ./gradlew :app:assembleRelease --no-daemon --stacktrace -PversionCode=20962 -PversionName=2.5.2.2
+          ./gradlew :app:assembleRelease --no-daemon --stacktrace -PversionCode=20963 -PversionName=2.5.2.3
       - name: Publish release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           cp src/app/build/outputs/apk/release/app-release.apk tasjeel-mokalamat.apk
           tag="build-$(date +%Y%m%d-%H%M%S)"
-          gh release create "$tag" tasjeel-mokalamat.apk --title "tasjeel $tag" --notes "Records on mobile data: arms 'Keep recording off Wi-Fi' by itself on the first Wi-Fi it sees. Built from CallVault v2.5.2.1 (GPL-3.0)."
+          gh release create "$tag" tasjeel-mokalamat.apk --title "tasjeel $tag" --notes "Records on mobile data when USB debugging is on: arms 'Keep recording off Wi-Fi' by itself on the first Wi-Fi it sees, and never switches a debugging setting. Built from CallVault v2.5.2.1 (GPL-3.0)."
