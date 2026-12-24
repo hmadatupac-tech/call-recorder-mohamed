@@ -38,11 +38,11 @@ jobs:
         run: |
           cd src
           chmod +x gradlew
-          ./gradlew :app:assembleRelease --no-daemon --stacktrace -PversionCode=20963 -PversionName=2.5.2.3
+          ./gradlew :app:assembleRelease --no-daemon --stacktrace -PversionCode=20964 -PversionName=2.5.2.4
       - name: Publish release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           cp src/app/build/outputs/apk/release/app-release.apk tasjeel-mokalamat.apk
           tag="build-$(date +%Y%m%d-%H%M%S)"
-          gh release create "$tag" tasjeel-mokalamat.apk --title "tasjeel $tag" --notes "Records on mobile data when USB debugging is on: arms 'Keep recording off Wi-Fi' by itself on the first Wi-Fi it sees, and never switches a debugging setting. Built from CallVault v2.5.2.1 (GPL-3.0)."
+          gh release create "$tag" tasjeel-mokalamat.apk --title "tasjeel $tag" --notes "Adds a notification when the phone freezes the app long enough to miss a call, and turns the detailed log on so a report can explain a missed call. Still never switches a debugging setting. Built from CallVault v2.5.2.1 (GPL-3.0)."

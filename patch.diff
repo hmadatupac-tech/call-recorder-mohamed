@@ -51,7 +51,7 @@ index ba55520..041b014 100644
          // rather than through onNewIntent whenever the Activity is not already on top, because the
          // launch mode is `standard`: CLEAR_TOP with no SINGLE_TOP destroys the existing instance and
 diff --git a/app/src/main/java/com/baba/callvault/data/AppPreferences.kt b/app/src/main/java/com/baba/callvault/data/AppPreferences.kt
-index 6bc4c18..5dbdfa1 100644
+index 6bc4c18..3bfbd1a 100644
 --- a/app/src/main/java/com/baba/callvault/data/AppPreferences.kt
 +++ b/app/src/main/java/com/baba/callvault/data/AppPreferences.kt
 @@ -182,8 +182,8 @@ class AppPreferences(context: Context) {
@@ -65,7 +65,19 @@ index 6bc4c18..5dbdfa1 100644
          const val RECORD_FROM_ANSWER = false
  
          // --- Keep or delete after the call ---
-@@ -839,7 +839,7 @@ class AppPreferences(context: Context) {
+@@ -205,7 +205,10 @@ class AppPreferences(context: Context) {
+         val RECORD_ONLY_CONTACTS_OUTGOING = emptySet<String>()
+         
+         // --- Developer & Debug ---
+-        const val LOGGING_ENABLED = false
++        // Personal build: on, so every debug report carries the app's and the recorder's own lines.
++        // Without it a report cannot say whether the recorder-side call watch fired, and a missed call
++        // reads as "no evidence" instead of an answer.
++        const val LOGGING_ENABLED = true
+         const val DEBUG_ENABLED = false
+         const val DEBUG_CALLER_NUMBER = ""
+         const val DEVELOPER_MODE_UNLOCKED = false
+@@ -839,7 +842,7 @@ class AppPreferences(context: Context) {
       * [com.baba.callvault.integrations.adb.AdbShell.ensureConnected] prefers the loopback port so calls
       * record with no Wi-Fi.
       */
@@ -197,6 +209,39 @@ index 29f203d..45af8fe 100644
  
          /** Mirrors ShizukuProvider.METHOD_SEND_BINDER. */
          const val METHOD_SEND_BINDER = "sendBinder"
+diff --git a/app/src/main/java/com/baba/callvault/services/recording/AppPauseWatch.kt b/app/src/main/java/com/baba/callvault/services/recording/AppPauseWatch.kt
+index 8d94166..f9dd939 100644
+--- a/app/src/main/java/com/baba/callvault/services/recording/AppPauseWatch.kt
++++ b/app/src/main/java/com/baba/callvault/services/recording/AppPauseWatch.kt
+@@ -60,6 +60,7 @@ object AppPauseWatch {
+     private const val KEY_LAST_AT = "last_at"
+     private const val KEY_COUNT = "count"
+     private const val KEY_LONGEST_MS = "longest_ms"
++    private const val KEY_NOTICE_AT = "notice_at"
+ 
+     private var thread: Thread? = null
+ 
+@@ -117,7 +118,20 @@ object AppPauseWatch {
+         val seconds = pausedMs / 1000
+         AppLogger.w(TAG, "The phone paused CallVault for ${seconds}s; calls now record through the recorder process")
+         TransportTimeline.event(context, SafeLine.of(KeepAliveLines.APP_PAUSED, Arg.seconds(seconds)))
++        // Personal build: a pause this long is exactly when a call goes unrecorded, and nothing else can
++        // say so while the app is not running. One notice an hour at most; the Home card repeats it.
++        if (pausedMs >= NOTICE_PAUSE_MS && now - p.getLong(KEY_NOTICE_AT, 0L) >= NOTICE_GAP_MS) {
++            p.edit().putLong(KEY_NOTICE_AT, now).apply()
++            runCatching { com.baba.callvault.system.health.SilentFailureNotifier.warnCallsWhilePaused(context, seconds) }
++                .onFailure { AppLogger.w(TAG, "Could not post the pause notice: ${it.message}") }
++        }
+     }
+ 
++    /** A pause shorter than this is normal app freezing by Android and costs no call. */
++    private const val NOTICE_PAUSE_MS = 5 * 60 * 1000L
++
++    /** At most one pause notice an hour: a phone that freezes all day must not become a notification machine. */
++    private const val NOTICE_GAP_MS = 60 * 60 * 1000L
++
+     private fun prefs(context: Context) = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+ }
 diff --git a/app/src/main/java/com/baba/callvault/services/recording/DaemonKeepAliveService.kt b/app/src/main/java/com/baba/callvault/services/recording/DaemonKeepAliveService.kt
 index b9ad4a5..b7dd9c1 100644
 --- a/app/src/main/java/com/baba/callvault/services/recording/DaemonKeepAliveService.kt
@@ -234,6 +279,53 @@ index b9ad4a5..b7dd9c1 100644
      /** Registers or drops the ADB watchers so they match the mode as it is NOW; one always-on line per change. */
      private fun reconcileAdbWatchers(why: WatchWhy) {
          when (KeepAlivePolicy.reconcileWatchers(watchersForAdb, usesAdb())) {
+diff --git a/app/src/main/java/com/baba/callvault/system/health/SilentFailureNotifier.kt b/app/src/main/java/com/baba/callvault/system/health/SilentFailureNotifier.kt
+index 2e749b5..22c5482 100644
+--- a/app/src/main/java/com/baba/callvault/system/health/SilentFailureNotifier.kt
++++ b/app/src/main/java/com/baba/callvault/system/health/SilentFailureNotifier.kt
+@@ -111,6 +111,9 @@ object SilentFailureNotifier {
+     /** AIDL-SLOTS.md: 4743, the calls that started before the first unlock (G07-C's id, used here first). */
+     internal const val ID_MISSED_BEFORE_UNLOCK = 4743
+ 
++    /** Personal build: the phone froze CallVault for long enough that a call in that window went unrecorded. */
++    internal const val ID_PAUSED_BY_THE_PHONE = 4754
++
+     /** G04-E2 (#496): "CallVault can't refresh its pairing; Android forgets it around <date>". Not in AIDL-SLOTS.md yet: the coordinator records it. */
+     internal const val ID_PAIRING_REFRESH_FAILS = 4752
+ 
+@@ -124,6 +127,7 @@ object SilentFailureNotifier {
+         ID_RECORDING_AT_RISK, ID_CALL_SAVED_AFTER_RESTART, ID_WD_TURNED_OFF_ASK, ID_MIC_HELD_BY_OTHER,
+         ID_WD_WRITE_BLOCKED_INFO, ID_WD_NEEDS_USER, ID_AUTO_BLOCKER, ID_KEEPALIVE_DOWN, ID_DRIVE_MARKED_DELETED, ID_DRIVE_WAITING_WIFI,
+         ID_DURING_CALLS_NOT_RECORDED, ID_MISSED_BEFORE_UNLOCK, ID_PAIRING_REFRESH_FAILS, ID_PAIRING_LISTENER_STUCK,
++        ID_PAUSED_BY_THE_PHONE,
+     )
+ 
+     /**
+@@ -398,6 +402,24 @@ object SilentFailureNotifier {
+         return if (shown) MissedNoticeResult.Shown else MissedNoticeResult.Failed(failure)
+     }
+ 
++    /**
++     * Personal build: the phone (an OEM freezer, not Android's own battery rules) stopped CallVault for
++     * long enough that a call in that window was never seen. The Home card says the same thing, but only
++     * to someone already in the app — this is the only notice a person gets otherwise. One an hour at
++     * most (the caller rate-limits), on the loud health channel, and a tap opens the status card.
++     */
++    fun warnCallsWhilePaused(context: Context, pausedSeconds: Long): Boolean {
++        val l = LocalizedContext.of(context)
++        val minutes = (pausedSeconds / 60).coerceAtLeast(1L)
++        return post(
++            context,
++            id = ID_PAUSED_BY_THE_PHONE,
++            title = l.getString(R.string.personal_paused_title),
++            text = l.getString(R.string.personal_paused_text, minutes),
++            quietRepeat = true,
++        )
++    }
++
+     private fun missedText(l: Context, count: Int, capped: Boolean, earlierRestartWallMs: Long?): String {
+         val shown = if (capped) "$count+" else count.toString()
+         if (earlierRestartWallMs == null) return l.resources.getQuantityString(R.plurals.g07c_notif_missed_text, count, shown)
 diff --git a/app/src/main/java/com/baba/callvault/ui/screens/DisclaimerScreen.kt b/app/src/main/java/com/baba/callvault/ui/screens/DisclaimerScreen.kt
 index 83ef424..32f9686 100644
 --- a/app/src/main/java/com/baba/callvault/ui/screens/DisclaimerScreen.kt
@@ -441,6 +533,17 @@ index 9a694d8..60db30a 100644
          // Optional "support development" link. Opens the Support dialog (Ko-fi and PayPal); both open in the browser.
          NavigationRow(
              icon = Icons.Filled.Favorite,
+diff --git a/app/src/main/res/values-ar/strings.xml b/app/src/main/res/values-ar/strings.xml
+index 1aef602..045a1e3 100644
+--- a/app/src/main/res/values-ar/strings.xml
++++ b/app/src/main/res/values-ar/strings.xml
+@@ -1411,4 +1411,6 @@
+     <string name="aftercall_moved_to_trash">نُقل إلى سلة المحذوفات</string>
+     <string name="aftercall_moved_to_trash_text">التسجيل في سلة المحذوفات. اضغط «تراجع» لاسترجاعه.</string>
+     <string name="trash_undo_failed">تعذر استرجاعه. ما زال في سلة المحذوفات.</string>
++    <string name="personal_paused_title">مكالمات يمكن تكون فاتت</string>
++    <string name="personal_paused_text">الموبايل وقّف التطبيق %1$d دقيقة، وأي مكالمة في الفترة دي ماتسجلتش. اضغط عشان تمنع ده يحصل تاني.</string>
+ </resources>
 diff --git a/app/src/main/res/values-ar/strings_554.xml b/app/src/main/res/values-ar/strings_554.xml
 index 030e757..8c7540b 100644
 --- a/app/src/main/res/values-ar/strings_554.xml
@@ -455,7 +558,7 @@ index 030e757..8c7540b 100644
      <string name="recording_error_start_failed_no_wifi">لا تُسجَّل هذه المكالمة. المسجّل متوقف ولا يمكنه البدء من جديد إلا عبر Wi-Fi.</string>
      <string name="recording_error_start_failed_allow_wifi">لا تُسجَّل هذه المكالمة. لم يسمح Android بالتصحيح اللاسلكي على شبكة Wi-Fi هذه. اضغط على «السماح بشبكة Wi-Fi هذه» في إشعار CallVault.</string>
 diff --git a/app/src/main/res/values/strings.xml b/app/src/main/res/values/strings.xml
-index f253005..94468e6 100644
+index f253005..fc8a1a8 100644
 --- a/app/src/main/res/values/strings.xml
 +++ b/app/src/main/res/values/strings.xml
 @@ -11,7 +11,7 @@
@@ -480,6 +583,13 @@ index f253005..94468e6 100644
      <string name="settings_fork_attribution_supporting" translatable="false">github.com/kitsumed/ShizuCallRecorder</string>
      <string name="settings_support_label">Support development</string>
      <string name="settings_support_value">Buy me a coffee</string>
+@@ -1454,4 +1460,6 @@
+     <string name="aftercall_moved_to_trash">Moved to trash</string>
+     <string name="aftercall_moved_to_trash_text">The recording is in the trash. Tap Undo to bring it back.</string>
+     <string name="trash_undo_failed">Couldn\'t bring it back. It is still in the trash.</string>
++    <string name="personal_paused_title">Calls may have been missed</string>
++    <string name="personal_paused_text">The phone paused CallVault for %1$d min, so a call in that time was not recorded. Tap to stop the phone doing it again.</string>
+ </resources>
 diff --git a/app/src/main/res/values/strings_554.xml b/app/src/main/res/values/strings_554.xml
 index e53cf72..3c20ff4 100644
 --- a/app/src/main/res/values/strings_554.xml
