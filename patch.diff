@@ -76,10 +76,10 @@ index 6bc4c18..5dbdfa1 100644
      fun getMicHealProblem(): String? = getString(Key.MIC_HEAL_PROBLEM)
 diff --git a/app/src/main/java/com/baba/callvault/integrations/adb/OfflineAutoSetup.kt b/app/src/main/java/com/baba/callvault/integrations/adb/OfflineAutoSetup.kt
 new file mode 100644
-index 0000000..67e8d13
+index 0000000..edc0c1b
 --- /dev/null
 +++ b/app/src/main/java/com/baba/callvault/integrations/adb/OfflineAutoSetup.kt
-@@ -0,0 +1,103 @@
+@@ -0,0 +1,102 @@
 +/*
 + * CallVault: FOSS call recording, self-contained over embedded ADB
 + *  Copyright (C) 2026-present The CallVault Authors
@@ -166,10 +166,9 @@ index 0000000..67e8d13
 +            lastAttemptAt = now
 +        }
 +        // The listener lives inside adbd, and Android stops adbd away from Wi-Fi when USB debugging is
-+        // off. Turning it on is what the opt-in needs; without the grant to write it, that one toggle is
-+        // the person's own step and the notice names it.
++        // off. Turning it on is what the opt-in needs. The write goes through the recorder's shell uid
++        // when the app's own grant is missing, so it is tried either way and only a failure stops us.
 +        if (AdbShell.usbDebuggingState(context).isOff) {
-+            if (!AdbShell.hasWriteSecureSettings(context)) return
 +            val on = runCatching { UsbDebuggingRestorer.turnOn(context, "automatic") }.getOrDefault(false)
 +            AppLogger.i(TAG, "off-Wi-Fi setup: USB debugging turned on = $on")
 +            if (!on) return
